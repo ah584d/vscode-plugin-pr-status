@@ -63,7 +63,7 @@
         "prStatusMonitor.verboseLogging": {
           "type": "boolean",
           "default": false,
-          "description": "Write extra diagnostic lines to the PR Status Monitor output channel (search queries, authenticated user, token scopes). Useful when troubleshooting GitHub authentication or missing PRs."
+          "description": "Log discovered workspace repositories, search queries and authenticated user to the PR Status Monitor output channel. API-failure diagnostics are always logged, even when verbose logging is off."
         }
       }
     }

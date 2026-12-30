@@ -1,4 +1,149 @@
-import { CheckResult, GitRepository, GitHubCheckRun } from "./types";
+import {
+  CheckResult,
+  GitRepository,
+  GitHubCheckRun,
+  GitHubApiErrorDetails,
+} from "./types";
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function sanitizeLogText(value: string): string {
+  return value
+    .replaceAll(/\p{Cc}|\p{Zl}|\p{Zp}/gu, " ")
+    .replaceAll(/\b(?:github_pat_|gh[pousr]_)[A-Za-z0-9_]+\b/g, "<REDACTED>");
+}
+
+function githubErrorMessages(data: Record<string, unknown>): string[] {
+  const messages: string[] = [];
+  if (typeof data.message === "string") {
+    messages.push(data.message);
+  }
+  if (Array.isArray(data.errors)) {
+    for (const detail of data.errors) {
+      if (isRecord(detail) && typeof detail.message === "string") {
+        messages.push(detail.message);
+      }
+    }
+  }
+  return messages;
+}
+
+export function getGitHubApiErrorDetails(error: unknown): GitHubApiErrorDetails {
+  const record = isRecord(error) ? error : {};
+  const response = isRecord(record.response) ? record.response : {};
+  const data = isRecord(response.data) ? response.data : {};
+  const status =
+    typeof record.status === "number" ? record.status : response.status;
+  const messages = githubErrorMessages(data);
+  // Octokit's exception can include request details; only use it for matching,
+  // never as log output.
+  const searchMessage = typeof record.message === "string" ? record.message : "";
+  return {
+    status: typeof status === "number" ? status : undefined,
+    message:
+      messages.length > 0
+        ? sanitizeLogText(messages.join("; "))
+        : "No structured GitHub error message was returned.",
+    headers: isRecord(response.headers) ? response.headers : {},
+    isSearchUnavailable:
+      status === 422 &&
+      /cannot be searched/i.test([...messages, searchMessage].join(" ")),
+  };
+}
+
+function githubHeader(
+  details: GitHubApiErrorDetails,
+  name: string,
+): string | undefined {
+  const value = details.headers[name];
+  return typeof value === "string" || typeof value === "number"
+    ? sanitizeLogText(String(value))
+    : undefined;
+}
+
+function githubErrorGuidance(
+  details: GitHubApiErrorDetails,
+  organization: string,
+): string {
+  const sso = githubHeader(details, "x-github-sso");
+  if (sso?.startsWith("required")) {
+    return (
+      `GitHub explicitly requires SSO authorization for organization ${organization}. ` +
+      `Check the "GitHub for VSCode" application's organization access at https://github.com/settings/applications.`
+    );
+  }
+  if (sso?.startsWith("partial-results")) {
+    return `GitHub reports partial SSO results. Check the VS Code OAuth application's access to organization ${organization}.`;
+  }
+  if (
+    details.status === 429 ||
+    (details.status === 403 &&
+      (githubHeader(details, "x-ratelimit-remaining") === "0" ||
+        githubHeader(details, "retry-after") !== undefined ||
+        /rate limit/i.test(details.message)))
+  ) {
+    return "GitHub rate limit reached. Wait for the retry/reset time; changing accounts is not indicated.";
+  }
+  if (details.status === 401) {
+    return "GitHub rejected this session's credentials. Sign in again through VS Code's GitHub authentication provider.";
+  }
+  if (details.status === 404) {
+    return `Repository not found or hidden from this OAuth session. Verify its URL and organization ${organization}'s SSO/OAuth app approval and repository permissions.`;
+  }
+  if (details.status === 403) {
+    return `GitHub forbids this request. Organization ${organization}'s OAuth app policy, SSO authorization or repository permissions may block this session.`;
+  }
+  if (details.isSearchUnavailable) {
+    return "GitHub Search rejected this repository query. This does not prove that the repository's PR API is inaccessible or that a different account is required.";
+  }
+  return "The request failed; the response does not establish an account or SSO problem.";
+}
+
+export function formatGitHubApiError(
+  error: unknown,
+  endpoint: string,
+  repoId: string,
+  username: string,
+): string[] {
+  const details = getGitHubApiErrorDetails(error);
+  const organization = sanitizeLogText(repoId.split("/")[0]);
+  const lines = [
+    `GitHub API failure: ${endpoint} for ${repoId} ` +
+      `(organization ${organization}, account "${username}"): HTTP ${details.status ?? "unknown"}; ` +
+      `request-id=${githubHeader(details, "x-github-request-id") ?? "not supplied"}`,
+    `  GitHub message: ${details.message}`,
+    `  ${githubErrorGuidance(details, organization)}`,
+  ];
+  for (const name of [
+    "x-oauth-scopes",
+    "x-accepted-oauth-scopes",
+    "x-ratelimit-remaining",
+    "x-ratelimit-reset",
+    "retry-after",
+  ]) {
+    const value = githubHeader(details, name);
+    if (value !== undefined) {
+      lines.push(`  ${name}: ${value}`);
+    }
+  }
+  lines.push(
+    "  Git clone/pull and browser access may use different credentials or authorizations from this VS Code OAuth session. " +
+      "The same GitHub account can have different OAuth access in different organizations.",
+  );
+  return lines.map(sanitizeLogText);
+}
+
+export function buildMonitoringWarning(
+  totalRepos: number,
+  skippedRepos: string[],
+): string {
+  return (
+    `Incomplete monitoring: ${totalRepos - skippedRepos.length}/${totalRepos} repositories checked. ` +
+    `Unchecked: ${skippedRepos.join(", ")}. See the PR Status Monitor output for API diagnostics.`
+  );
+}
 
 /**
  * Extract GitHub repository IDs from git remotes

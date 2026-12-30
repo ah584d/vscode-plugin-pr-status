@@ -52,6 +52,21 @@ export interface GitHubPullRequest {
   repository_url: string;
 }
 
+export interface GitHubListedPullRequest {
+  number: number;
+  title: string;
+  html_url: string;
+  user: { login: string } | null;
+  base: { repo: { url: string } };
+}
+
+export interface GitHubApiErrorDetails {
+  status?: number;
+  message: string;
+  headers: Record<string, unknown>;
+  isSearchUnavailable: boolean;
+}
+
 export interface GitHubPRHead {
   sha: string;
   ref: string;
@@ -93,6 +108,13 @@ export interface OctokitInstance {
       }): Promise<{ data: { items: GitHubPullRequest[] } }>;
     };
     pulls: {
+      list(params: {
+        owner: string;
+        repo: string;
+        state: "open";
+        per_page: number;
+        page: number;
+      }): Promise<{ data: GitHubListedPullRequest[] }>;
       get(params: {
         owner: string;
         repo: string;
