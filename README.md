@@ -90,6 +90,9 @@ Open the Command Palette and run **`PR Monitor: Switch GitHub Account`**, then s
 
 ![Switch GitHub Account](assets/switch_account.jpg)
 
+Having trouble with authentication, SSO or missing repositories? See the
+[Troubleshooting guide](TROUBLESHOOTING.md).
+
 ---
 
 ## ⚙️ Configuration
@@ -98,7 +101,7 @@ Open the Command Palette and run **`PR Monitor: Switch GitHub Account`**, then s
 | ------------------------------------------ | ------- | ------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `prStatusMonitor.pollingInterval`          | number  | `2`     | How often to check PR status (in minutes). Min: 0.5 (30s), Max: 60.                                                                                                         |
 | `prStatusMonitor.showInvestigateOnFailure` | boolean | `false` | When enabled, automatically opens Copilot Chat with a pre-filled investigation prompt when a PR build fails. Also adds an "Investigate" button to the failure notification. |
-| `prStatusMonitor.verboseLogging`           | boolean | `false` | Write extra diagnostic lines to the output channel (per-repo search queries, authenticated user, token scopes). Useful when troubleshooting authentication or missing PRs.  |
+| `prStatusMonitor.verboseLogging`           | boolean | `false` | Log discovered workspace repositories, per-repo search queries and authenticated user. API-failure diagnostics are always logged, even when verbose logging is off.           |
 
 To change these settings:
 

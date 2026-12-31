@@ -12,8 +12,161 @@ import {
   buildGitHubSearchQuery,
   buildQuickPickItems,
   buildNotificationMessage,
+  formatGitHubApiError,
+  buildMonitoringWarning,
 } from "../utils";
 import { GitHubCheckRun, GitRepository } from "../types";
+
+suite("GitHub API diagnostics", () => {
+  test("distinguishes confirmed SSO, ambiguous authorization, rate limits and search rejection", () => {
+    const cases = [
+      {
+        status: 403,
+        headers: {
+          "x-github-sso": "required; url=https://github.com/orgs/example/sso",
+        },
+        message: "Forbidden",
+        expected: /explicitly requires SSO authorization for organization ATT-DP1/,
+      },
+      {
+        status: 403,
+        headers: {},
+        message: "Forbidden",
+        expected: /OAuth app policy, SSO authorization or repository permissions may block/,
+      },
+      {
+        status: 404,
+        headers: {},
+        message: "Not Found",
+        expected: /not found or hidden from this OAuth session/,
+      },
+      {
+        status: 401,
+        headers: {},
+        message: "Bad credentials",
+        expected: /rejected this session's credentials/,
+      },
+      {
+        status: 403,
+        headers: {
+          "x-ratelimit-remaining": "0",
+          "x-ratelimit-reset": "1234567890",
+        },
+        message: "Forbidden",
+        expected: /rate limit reached/,
+      },
+      {
+        status: 429,
+        headers: { "retry-after": "60" },
+        message: "Too many requests",
+        expected: /rate limit reached/,
+      },
+      {
+        status: 422,
+        headers: {},
+        message: "The listed repositories cannot be searched.",
+        expected: /does not prove.*different account/,
+      },
+    ];
+    for (const { status, headers, message, expected } of cases) {
+      const output = formatGitHubApiError(
+        { status, response: { headers, data: { message } } },
+        "GET /search/issues",
+        "ATT-DP1/repo",
+        "same-user",
+      ).join("\n");
+      assert.match(output, expected, `HTTP ${status}: ${message}`);
+      assert.match(output, /organization ATT-DP1, account "same-user"/);
+      if (!("x-github-sso" in headers)) {
+        assert.doesNotMatch(output, /explicitly requires SSO/);
+      }
+    }
+  });
+
+  test("logs only allowlisted response metadata, sanitizes lines and redacts GitHub tokens", () => {
+    const output = formatGitHubApiError(
+      Object.assign(new Error("Authorization: Bearer do-not-log"), {
+        status: 422,
+        request: { headers: { authorization: "Bearer do-not-log" } },
+        response: {
+          headers: {
+            authorization: "Bearer do-not-log",
+            "set-cookie": "do-not-log",
+            "x-github-request-id": "request-id\ninjected-line",
+            "x-oauth-scopes": "repo",
+            "x-accepted-oauth-scopes": "repo",
+          },
+          data: { message: "Validation\nFailed ghp_faketesttoken" },
+        },
+      }),
+      "GET /search/issues",
+      "ATT-DP1/repo",
+      "same-user",
+    );
+    assert.ok(output.every((line) => !line.includes("\n")));
+    assert.match(output.join("\n"), /request-id=request-id injected-line/);
+    assert.match(output.join("\n"), /x-oauth-scopes: repo/);
+    assert.match(output.join("\n"), /x-accepted-oauth-scopes: repo/);
+    assert.match(output.join("\n"), /Validation Failed <REDACTED>/);
+    assert.doesNotMatch(
+      output.join("\n"),
+      /do-not-log|ghp_faketesttoken|set-cookie|Authorization/,
+    );
+  });
+
+  test("explains SAML session recovery with or without the SSO response header", () => {
+    for (const headers of [{}, { "x-github-sso": "required" }]) {
+      const output = formatGitHubApiError(
+        {
+          status: 403,
+          response: {
+            headers,
+            data: {
+              message:
+                "Resource protected by organization SAML enforcement. " +
+                "You must grant your OAuth token access to this organization. " +
+                "Visit https://github.com/enterprises/example/sso?authorization_request=private-request and try again.",
+            },
+          },
+        },
+        "GET /repos/example/repo/pulls",
+        "example/repo",
+        "same-user",
+      ).join("\n");
+      assert.match(output, /current VS Code GitHub session/);
+      assert.match(output, /If access is already granted/);
+      assert.match(output, /Accounts.*sign out.*sign back in.*same account/);
+      assert.match(output, /may affect other extensions/);
+      assert.match(output, /browser.*does not renew/i);
+      assert.doesNotMatch(output, /private-request|authorization_request=/);
+      assert.doesNotMatch(output, /Switch GitHub Account/);
+    }
+  });
+
+  test("does not recommend SAML session recovery for unrelated forbidden or rate-limit errors", () => {
+    for (const message of ["Forbidden", "API rate limit exceeded"]) {
+      const output = formatGitHubApiError(
+        { status: 403, response: { data: { message } } },
+        "GET /search/issues",
+        "example/repo",
+        "same-user",
+      ).join("\n");
+      assert.doesNotMatch(output, /Accounts.*sign out/);
+      assert.doesNotMatch(output, /Git clone\/pull and browser access/);
+    }
+  });
+
+  test("reports incomplete coverage, including when every repository failed", () => {
+    assert.match(
+      buildMonitoringWarning(3, ["ATT-DP1/repo"]),
+      /2\/3 repositories checked.*Unchecked: ATT-DP1\/repo/,
+    );
+    assert.match(
+      buildMonitoringWarning(1, ["ATT-DP1/repo"]),
+      /Incomplete monitoring: 0\/1 repositories checked/,
+    );
+  });
+});
 
 suite("Utility Functions Tests", () => {
   suite("extractGitHubRepoIds", () => {

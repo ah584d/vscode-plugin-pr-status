@@ -20,8 +20,10 @@ import {
   buildQuickPickItems,
   buildNotificationMessage,
   formatPRTable,
+  buildMonitoringWarning,
 } from "./utils";
 import { openInvestigateChat } from "./notifications";
+import { fetchRepositoryPRs } from "./github";
 import {
   initTelemetry,
   sendTelemetryEvent,
@@ -404,64 +406,43 @@ async function fetchAndDisplayPRs(
     logVerbose(`Searching for PRs with query: ${searchQuery}`);
 
     try {
-      const { data: searchData } =
-        await octokit.rest.search.issuesAndPullRequests({
-          q: searchQuery,
-          per_page: 50,
-        });
-      allMyPrs.push(...(searchData.items as GitHubPullRequest[]));
-    } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
+      const repoPRs = await fetchRepositoryPRs(
+        octokit,
+        repoId,
+        username,
+        (message) => outputChannel.appendLine(message),
+      );
+      allMyPrs.push(...repoPRs);
+    } catch {
       skippedRepos.push(repoId);
-      // GitHub returns an `x-github-sso` header when a token lacks SSO
-      // authorization; it includes the exact URL to authorize.
-      const headers = (
-        error as { response?: { headers?: Record<string, string> } }
-      )?.response?.headers;
-      const ssoHeader = headers?.["x-github-sso"];
-      const status = (error as { status?: number })?.status;
-      // 422 with this exact message means the token's account can't see this
-      // repo (SSO not authorized, OAuth app not approved, or wrong account).
-      const isNotVisible =
-        status === 422 && /cannot be searched/i.test(message);
-      if (isNotVisible && !ssoHeader) {
-        outputChannel.appendLine(
-          `⚠️  No access to ${repoId} with GitHub account "${username}". ` +
-            `If this repo belongs to a different account, ` +
-            `run "PR Monitor: Switch GitHub Account".`,
-        );
-      } else {
-        outputChannel.appendLine(
-          `⚠️  Skipping repo ${repoId}: [${status}] ${message}`,
-        );
-      }
-      if (ssoHeader) {
-        outputChannel.appendLine(`   → SSO required: ${ssoHeader}`);
-      }
-      if (headers?.["x-oauth-scopes"] !== undefined) {
-        logVerbose(
-          `   → Token scopes: "${headers["x-oauth-scopes"]}" ` +
-            `(accepted: "${headers["x-accepted-oauth-scopes"] ?? ""}")`,
-        );
-      }
-      logVerbose(`   → Raw error for ${repoId}: ${message}`);
+      outputChannel.appendLine(
+        `Skipping ${repoId}; see the API failure diagnostics above.`,
+      );
     }
   }
 
   if (skippedRepos.length > 0) {
     outputChannel.appendLine(
-      `Skipped ${skippedRepos.length} repo(s): ${skippedRepos.join(", ")}. ` +
-        `If this is an OAuth/SSO issue, visit https://github.com/settings/applications, ` +
-        `open the "GitHub for VSCode" entry, and authorize SSO for each org.`,
+      buildMonitoringWarning(uniqueRepoIds.size, skippedRepos),
     );
   }
 
   const totalPRs = allMyPrs.length;
 
-  outputChannel.appendLine(`Found ${totalPRs} PRs for user ${username}`);
+  outputChannel.appendLine(
+    `Found ${totalPRs} open PR(s) authored by ${username} in ` +
+      `${uniqueRepoIds.size - skippedRepos.length}/${uniqueRepoIds.size} workspace repositories` +
+      (skippedRepos.length > 0 ? " (incomplete monitoring)" : ""),
+  );
 
   if (totalPRs === 0) {
-    displayNoPRs(username);
+    if (skippedRepos.length === uniqueRepoIds.size) {
+      allPRs = [];
+      setOfflineStatus("All repository queries failed");
+    } else {
+      displayNoPRs(username);
+    }
+    markIncompleteMonitoring(uniqueRepoIds.size, skippedRepos);
     return true;
   }
 
@@ -513,7 +494,21 @@ async function fetchAndDisplayPRs(
   outputChannel.appendLine("\n" + formatPRTable(prTableData) + "\n");
   // Update status bar
   updateStatusBar(totalPRs, counts, tooltipLines);
+  markIncompleteMonitoring(uniqueRepoIds.size, skippedRepos);
   return true;
+}
+
+function markIncompleteMonitoring(totalRepos: number, skippedRepos: string[]) {
+  if (skippedRepos.length === 0) {
+    return;
+  }
+  if (skippedRepos.length < totalRepos) {
+    myStatusBarItem.text = `$(warning) ${myStatusBarItem.text}`;
+  }
+  myStatusBarItem.tooltip = [
+    myStatusBarItem.tooltip,
+    buildMonitoringWarning(totalRepos, skippedRepos),
+  ].join("\n\n");
 }
 
 /**
@@ -587,6 +582,9 @@ async function updatePRStatus(
   try {
     const { data: user } = await octokit.rest.users.getAuthenticated();
     logVerbose(`Authenticated as GitHub user: ${user.login}`);
+    logVerbose(
+      `Workspace GitHub repositories (${uniqueRepoIds.size}): ${[...uniqueRepoIds].join(", ")}`,
+    );
     return await fetchAndDisplayPRs(octokit, uniqueRepoIds, user.login);
   } catch (error) {
     outputChannel.appendLine(`❌ Error: ${error}`);

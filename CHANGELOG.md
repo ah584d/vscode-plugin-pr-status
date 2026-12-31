@@ -4,6 +4,18 @@ All notable changes to the "pr-status-monitor" extension will be documented in t
 
 Check [Keep a Changelog](http://keepachangelog.com/) for recommendations on how to structure this file.
 
+## [0.0.18] - 2026-12-31
+
+### Fixed
+
+- When GitHub Search returns HTTP 422 for a repository it cannot search, the extension now tries the repository's pull request API using the same signed-in account. This recovers open PRs when the account can still read them and exposes the underlying access error when it cannot.
+- The status bar warns when some repositories could not be checked and shows an offline state when all repository queries fail, instead of reporting that there are no open PRs.
+
+### Changed
+
+- GitHub API failure details are logged even when verbose logging is off. The output distinguishes confirmed SAML SSO failures from search errors and rate limits, and no longer includes full SSO authorization URLs.
+- Added a [troubleshooting guide](./TROUBLESHOOTING.md) for missing PRs, organization SSO, and renewing a GitHub session without switching accounts.
+
 ## [0.0.16] - 2026-10-01
 
 ### Added
