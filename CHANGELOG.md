@@ -4,6 +4,9 @@ All notable changes to the "pr-status-monitor" extension will be documented in t
 
 Check [Keep a Changelog](http://keepachangelog.com/) for recommendations on how to structure this file.
 
+## [0.0.19] - 2027-xx-xx
+
+
 ## [0.0.18] - 2026-12-31
 
 ### Fixed

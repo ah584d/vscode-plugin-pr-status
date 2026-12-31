@@ -14,7 +14,7 @@
 - `pnpm publish_to_marketplace`
 - update version in post_publish_tag_1 + post_publish_tag_2
 - update last tag with post_publish_tag_1 and post_publish_tag_1 and adapt the correct version number
-- publish i cusrsor market place
+- publish i cursor market place
 
 ## Badge for README
 
