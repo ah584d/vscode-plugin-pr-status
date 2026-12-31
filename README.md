@@ -90,6 +90,9 @@ Open the Command Palette and run **`PR Monitor: Switch GitHub Account`**, then s
 
 ![Switch GitHub Account](assets/switch_account.jpg)
 
+Having trouble with authentication, SSO or missing repositories? See the
+[Troubleshooting guide](TROUBLESHOOTING.md).
+
 ---
 
 ## ⚙️ Configuration

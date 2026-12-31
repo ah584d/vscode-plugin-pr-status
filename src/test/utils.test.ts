@@ -114,6 +114,48 @@ suite("GitHub API diagnostics", () => {
     );
   });
 
+  test("explains SAML session recovery with or without the SSO response header", () => {
+    for (const headers of [{}, { "x-github-sso": "required" }]) {
+      const output = formatGitHubApiError(
+        {
+          status: 403,
+          response: {
+            headers,
+            data: {
+              message:
+                "Resource protected by organization SAML enforcement. " +
+                "You must grant your OAuth token access to this organization. " +
+                "Visit https://github.com/enterprises/example/sso?authorization_request=private-request and try again.",
+            },
+          },
+        },
+        "GET /repos/example/repo/pulls",
+        "example/repo",
+        "same-user",
+      ).join("\n");
+      assert.match(output, /current VS Code GitHub session/);
+      assert.match(output, /If access is already granted/);
+      assert.match(output, /Accounts.*sign out.*sign back in.*same account/);
+      assert.match(output, /may affect other extensions/);
+      assert.match(output, /browser.*does not renew/i);
+      assert.doesNotMatch(output, /private-request|authorization_request=/);
+      assert.doesNotMatch(output, /Switch GitHub Account/);
+    }
+  });
+
+  test("does not recommend SAML session recovery for unrelated forbidden or rate-limit errors", () => {
+    for (const message of ["Forbidden", "API rate limit exceeded"]) {
+      const output = formatGitHubApiError(
+        { status: 403, response: { data: { message } } },
+        "GET /search/issues",
+        "example/repo",
+        "same-user",
+      ).join("\n");
+      assert.doesNotMatch(output, /Accounts.*sign out/);
+      assert.doesNotMatch(output, /Git clone\/pull and browser access/);
+    }
+  });
+
   test("reports incomplete coverage, including when every repository failed", () => {
     assert.match(
       buildMonitoringWarning(3, ["ATT-DP1/repo"]),

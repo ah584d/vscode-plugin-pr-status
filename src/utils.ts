@@ -12,7 +12,11 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 function sanitizeLogText(value: string): string {
   return value
     .replaceAll(/\p{Cc}|\p{Zl}|\p{Zp}/gu, " ")
-    .replaceAll(/\b(?:github_pat_|gh[pousr]_)[A-Za-z0-9_]+\b/g, "<REDACTED>");
+    .replaceAll(/\b(?:github_pat_|gh[pousr]_)[A-Za-z0-9_]+\b/g, "<REDACTED>")
+    .replaceAll(
+      /https:\/\/[^\s"'<>]*[?&]authorization_request=[^\s"'<>]*/g,
+      "[SSO authorization URL omitted]",
+    );
 }
 
 function githubErrorMessages(data: Record<string, unknown>): string[] {
@@ -63,15 +67,23 @@ function githubHeader(
     : undefined;
 }
 
+function isGitHubSSORequired(details: GitHubApiErrorDetails): boolean {
+  return (
+    githubHeader(details, "x-github-sso")?.startsWith("required") === true ||
+    (details.status === 403 &&
+      /Resource protected by organization SAML enforcement/i.test(details.message))
+  );
+}
+
 function githubErrorGuidance(
   details: GitHubApiErrorDetails,
   organization: string,
 ): string {
   const sso = githubHeader(details, "x-github-sso");
-  if (sso?.startsWith("required")) {
+  if (isGitHubSSORequired(details)) {
     return (
       `GitHub explicitly requires SSO authorization for organization ${organization}. ` +
-      `Check the "GitHub for VSCode" application's organization access at https://github.com/settings/applications.`
+      "The current VS Code GitHub session is not authorized; this does not mean your account lacks repository access."
     );
   }
   if (sso?.startsWith("partial-results")) {
@@ -116,6 +128,15 @@ export function formatGitHubApiError(
     `  GitHub message: ${details.message}`,
     `  ${githubErrorGuidance(details, organization)}`,
   ];
+  if (isGitHubSSORequired(details)) {
+    lines.push(
+      '  Check "GitHub for VSCode" > Organization access at https://github.com/settings/applications.',
+      "  If access is already granted: save your work, open VS Code's Accounts menu, sign out of GitHub, " +
+        "then sign back in with the same account and complete company SSO if prompted. This may affect other extensions using that session.",
+      "  Opening SSO in the browser or reloading the window does not renew the extension's token. " +
+        "After signing in again, retry monitoring; if needed, reload the window to reconnect the extension.",
+    );
+  }
   for (const name of [
     "x-oauth-scopes",
     "x-accepted-oauth-scopes",
@@ -128,10 +149,6 @@ export function formatGitHubApiError(
       lines.push(`  ${name}: ${value}`);
     }
   }
-  lines.push(
-    "  Git clone/pull and browser access may use different credentials or authorizations from this VS Code OAuth session. " +
-      "The same GitHub account can have different OAuth access in different organizations.",
-  );
   return lines.map(sanitizeLogText);
 }
 
